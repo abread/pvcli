@@ -107,6 +107,33 @@ impl Http2Client {
         }
     }
 
+    pub(super) async fn send_request_over_tunnel<S>(
+        stream: S,
+        args: RequestArgs,
+        target_tls_config: &TlsConfig,
+    ) -> Result<HttpResponse>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        let (_scheme, host, port) = Http2Client::url_parts(args.url.clone())?;
+        log::info!("[CONNECT TLS HANDSHAKE] Initiating handshake over tunnel");
+        let (sender, alpn) =
+            Http2Client::tls_handshake(args.url.clone(), host, port, stream, target_tls_config)
+                .await
+                .wrap_err("Failed to handshake target connection through proxy")?;
+        log::info!(
+            "[CONNECT] Tunnel ready";
+            "ALPN" => alpn.to_string(),
+            "boringSSL" => format!("{:?}", target_tls_config)
+        );
+
+        let request =
+            RequestHandler::build_request_wrapper(args).wrap_err("Failed to create request")?;
+        log_and_execute_request(request, |req| Http2Client::execute_request(req, sender))
+            .await
+            .wrap_err("Failed to execute HTTP/2 request over tunnel")
+    }
+
     async fn execute_request(
         request: Request<HttpBody>,
         mut sender: HttpSender,

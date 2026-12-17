@@ -119,8 +119,14 @@ async fn select_http_client(args: &Args) -> Result<(HttpClientKind, TlsConfig)> 
                     "MASQUE, or proxy-http3 connect with inner http3 is not implemented yet"
                 ));
             }
-            return Err(eyre!(
-                "CONNECT-TLS proxying through http3 is not implemented yet"
+            log::info!("[CLIENT] Using HTTP/3 for proxy connection");
+            return Ok((
+                HttpClientKind::Http3(
+                    Http3Client::new(&resolver)
+                        .await
+                        .wrap_err("HTTP/3 Client initialization error")?,
+                ),
+                args.tls_config(),
             ));
         } else {
             log::info!("[CLIENT] Using HTTP/2 for proxy connection");
@@ -187,7 +193,7 @@ mod unit_tests {
     #[test_case(&["pvcli", "https://test_url.com", "--ohttp", "-x", "proxyurl.com"], true, "user-agent" ; "ohttp without header")]
     #[test_case(&["pvcli", "https://test_url.com", "-d", "testdata", "-H", "content-type:json"], true, "json" ; "post with header")]
     #[test_case(&["pvcli", "https://test_url.com", "--http3", "--proxy", "proxyurl.com"], false, "support http3" ; "http3 with proxy requires proxy-http3")]
-    #[test_case(&["pvcli", "https://test_url.com", "--proxy", "proxyurl.com", "--proxy-http3"], true, "proxy_http3: true" ; "proxy-http3 connect is valid but unsupported")]
+    #[test_case(&["pvcli", "https://test_url.com", "--proxy", "proxyurl.com", "--proxy-http3"], true, "proxy_http3: true" ; "proxy-http3 connect is valid")]
     #[test_case(&["pvcli", "https://test_url.com", "--http3", "--proxy", "proxyurl.com", "--proxy-http3"], true, "proxy_http3: true" ; "MASQUE, or proxy-http3 connect with inner http3 is valid but unsupported")]
     fn test_args_validation(case: &[&str], expect_pass: bool, expected_contain: &str) {
         let mut args = Args::parse_from(case);

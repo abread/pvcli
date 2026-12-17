@@ -5,20 +5,27 @@
 pub mod body;
 pub mod connection;
 
-use super::{HttpBody, HttpClient, HttpResponse, RequestHandler, log_and_execute_request};
+use super::{
+    Http2Client, HttpBody, HttpClient, HttpResponse, RequestHandler, log_and_execute_request,
+    redact_headers,
+};
 use crate::args::{RequestArgs, TlsConfig};
 use crate::client::Resolver;
 use crate::client::cert::{TlsConnectionHook, load_rpk_spki};
 use crate::client::request::REQUEST_TIMEOUT_SECONDS;
 
+use body::H3Body;
 use bytes::Bytes;
 use color_eyre::eyre::{Result, WrapErr, eyre};
 use connection::SendRequest;
 use foundations::telemetry::log;
 use http::Request;
+use std::io;
 use std::net::SocketAddr;
+use std::pin::Pin;
 use std::sync::Arc;
-use tokio::io::AsyncReadExt;
+use std::task::{Context, Poll};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, ReadBuf};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio_quiche::http3::settings::Http3Settings;
 use tokio_quiche::quic::{self, ConnectionHook, ConnectionShutdownBehaviour};
@@ -47,12 +54,69 @@ impl Http3Connection {
     }
 }
 
+struct H3ConnectStream {
+    body: H3Body,
+    _connection: Http3Connection,
+}
+
+impl AsyncRead for H3ConnectStream {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.get_mut().body).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for H3ConnectStream {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.get_mut().body).poll_write(cx, buf)
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.get_mut().body).poll_flush(cx)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.get_mut().body).poll_shutdown(cx)
+    }
+}
+
 impl HttpClient for Http3Client {
     async fn send_request(
         &self,
         args: RequestArgs,
         tls_config: &TlsConfig,
     ) -> Result<HttpResponse> {
+        if let Some(proxy_url) = args.proxy_connect.clone() {
+            let proxy_tls_config = args.proxy_tls_config.as_ref().unwrap_or(tls_config);
+            log::debug!(
+                "Proxy CONNECT option detected, using HTTP/3 tunnel through proxy: {} to connect to target: {}",
+                proxy_url,
+                args.url
+            );
+            let connection = self
+                .new_connection(proxy_url, proxy_tls_config)
+                .await
+                .wrap_err("Failed to establish HTTP/3 connection to proxy")?;
+            log::info!("[HTTP/3] Proxy connection ready";
+                "certs" => format!("{:?}", proxy_tls_config)
+            );
+
+            log::info!("[CONNECT] Requesting tunnel"; "target" => args.url.clone());
+            let stream = self
+                .connect(connection, args.url.clone(), args.proxy_header.clone())
+                .await
+                .wrap_err("Failed to establish HTTP/3 CONNECT tunnel to target through proxy")?;
+
+            return Http2Client::send_request_over_tunnel(stream, args, tls_config).await;
+        }
+
         let connection = self
             .new_connection(args.url.clone(), tls_config)
             .await
@@ -218,6 +282,58 @@ impl Http3Client {
             _scid: scid,
             request_sender,
             shutdown,
+        })
+    }
+
+    async fn connect(
+        &self,
+        connection: Http3Connection,
+        target: String,
+        headers: Vec<String>,
+    ) -> Result<H3ConnectStream> {
+        let request = RequestHandler::build_request("CONNECT", target.clone(), headers, None)?;
+
+        log::debug!("Connect request created";
+            "uri" => request.uri().to_string(),
+            "headers" => format!("{:?}", redact_headers(request.headers()))
+        );
+
+        let response = tokio::time::timeout(
+            std::time::Duration::from_secs(REQUEST_TIMEOUT_SECONDS),
+            connection.request_sender.send_request(request),
+        )
+        .await
+        .map_err(|_| {
+            eyre!(
+                "HTTP/3 CONNECT to {} timed out after {}s",
+                target,
+                REQUEST_TIMEOUT_SECONDS
+            )
+        })?
+        .map_err(|e| eyre!("Failed to send HTTP/3 CONNECT request to {}: {e}", target))?;
+
+        if !response.status().is_success() {
+            return Err(eyre!(
+                "CONNECT to {} failed with status: {}",
+                target,
+                response.status()
+            ));
+        }
+
+        log::info!("[CONNECT] Response status: {}", response.status());
+        log::debug!(
+            "Received response to CONNECT request";
+            "version" => format!("{:?}", response.version()),
+            "status" => response.status().to_string(),
+            "headers" => format!("{:?}", redact_headers(response.headers()))
+        );
+
+        let body = response.into_body();
+        log::info!("[CONNECT] HTTP/3 tunnel established");
+
+        Ok(H3ConnectStream {
+            body,
+            _connection: connection,
         })
     }
 

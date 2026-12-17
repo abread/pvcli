@@ -385,3 +385,36 @@ pub fn redact_h3_headers(headers: &[h3::Header]) -> Vec<String> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::RequestHandler;
+
+    #[test]
+    fn connect_request_h3_headers_follow_rfc_9114() {
+        let req = RequestHandler::build_request(
+            "CONNECT",
+            "https://target.example.com:8443/ignored/path".to_string(),
+            vec!["Proxy-Authorization: Bearer secret".to_string()],
+            None,
+        )
+        .expect("CONNECT request should build");
+
+        let (parts, _body) = req.into_parts();
+        let headers = hyper_request_parts_to_h3_headers(parts);
+        let pairs: Vec<(&[u8], &[u8])> = headers.iter().map(|h| (h.name(), h.value())).collect();
+
+        assert!(pairs.contains(&(&b":method"[..], &b"CONNECT"[..])));
+        assert!(pairs.contains(&(&b":authority"[..], &b"target.example.com:8443"[..])));
+        assert!(pairs.contains(&(&b"proxy-authorization"[..], &b"Bearer secret"[..])));
+        assert!(
+            !pairs.iter().any(|(k, _)| *k == b":scheme"),
+            "RFC 9114 §4.4 requires omitting :scheme on CONNECT"
+        );
+        assert!(
+            !pairs.iter().any(|(k, _)| *k == b":path"),
+            "RFC 9114 §4.4 requires omitting :path on CONNECT"
+        );
+    }
+}
