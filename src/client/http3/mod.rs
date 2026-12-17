@@ -8,7 +8,7 @@ pub mod connection;
 use super::{HttpBody, HttpClient, HttpResponse, RequestHandler, log_and_execute_request};
 use crate::args::{RequestArgs, TlsConfig};
 use crate::client::Resolver;
-use crate::client::cert::X509ConnectionHook;
+use crate::client::cert::{TlsConnectionHook, load_rpk_spki};
 use crate::client::request::REQUEST_TIMEOUT_SECONDS;
 
 use bytes::Bytes;
@@ -108,16 +108,25 @@ impl Http3Client {
         &self,
         tls_config: &TlsConfig,
     ) -> Result<(Option<TlsCertificatePaths<'_>>, Hooks)> {
+        if tls_config.cacert.is_some() && tls_config.rpk.is_some() {
+            return Err(eyre!(
+                "Cannot configure both a CA certificate (--cacert) and a Raw Public Key (--rpk)"
+            ));
+        }
+        if let Some(rpk_path) = &tls_config.rpk {
+            // Validate upfront so bad paths or malformed keys surface a clear error
+            // instead of returning None from ConnectionHook::create_custom_ssl_context_builder.
+            load_rpk_spki(rpk_path)?;
+        }
+
         let (dummy_tls, connection_hook) = if !tls_config.is_empty() {
             let tls = TlsCertificatePaths {
                 cert: "",
                 private_key: "",
                 kind: CertificateKind::X509,
             };
-            let hook = Arc::new(X509ConnectionHook {
-                cacert: tls_config.cacert.clone(),
-                client: tls_config.client.clone(),
-                key: tls_config.key.clone(),
+            let hook = Arc::new(TlsConnectionHook {
+                tls_config: tls_config.clone(),
             }) as Arc<dyn ConnectionHook + Send + Sync>;
             (Some(tls), Some(hook))
         } else {

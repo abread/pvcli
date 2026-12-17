@@ -43,9 +43,10 @@ impl std::fmt::Display for Method {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct TlsConfig {
     pub cacert: Option<String>,
+    pub rpk: Option<String>,
     pub client: Option<String>,
     pub key: Option<String>,
 }
@@ -80,6 +81,11 @@ pub struct Args {
     /// If using --proxy, this is ignored. Use --proxy-cacert to specify a CA cert for the gateway when using OHTTP.
     #[arg(long, conflicts_with = "proxy")]
     pub cacert: Option<String>,
+
+    /// path to expected server Raw Public Key (PEM or DER SubjectPublicKeyInfo, RFC 7250) for TLS validation.
+    /// Cannot be combined with --cacert or --ohttp. Use --proxy-rpk / --first-hop-rpk for OHTTP hops.
+    #[arg(long, conflicts_with_all = ["ohttp", "cacert"])]
+    pub rpk: Option<String>,
 
     /// path to client certificate (PEM format) for TLS validation.
     /// If using --proxy, this is ignored. Use --proxy-client to specify a client cert for the gateway when using OHTTP.
@@ -133,6 +139,10 @@ pub struct Args {
     #[arg(long, requires = "proxy")]
     pub proxy_cacert: Option<String>,
 
+    /// path to expected Raw Public Key (PEM or DER SubjectPublicKeyInfo, RFC 7250) for validating the --proxy TLS peer.
+    #[arg(long, requires = "proxy", conflicts_with = "proxy_cacert")]
+    pub proxy_rpk: Option<String>,
+
     /// path to client certificate (PEM format) for TLS validation for --proxy.
     #[arg(long, requires = "proxy", requires = "proxy_key")]
     pub proxy_client: Option<String>,
@@ -152,6 +162,10 @@ pub struct Args {
     /// path to CA certificate (PEM format) for validating the --first-hop gateway's TLS certificate.
     #[arg(long, requires = "first_hop")]
     pub first_hop_cacert: Option<String>,
+
+    /// path to expected Raw Public Key (PEM or DER SubjectPublicKeyInfo, RFC 7250) for validating the --first-hop TLS peer.
+    #[arg(long, requires = "first_hop", conflicts_with = "first_hop_cacert")]
+    pub first_hop_rpk: Option<String>,
 
     /// path to client certificate (PEM format) for TLS validation for --first-hop.
     #[arg(long, requires = "first_hop", requires = "first_hop_key")]
@@ -184,6 +198,7 @@ impl Default for Args {
             header: vec![],
             data: None,
             cacert: None,
+            rpk: None,
             client: None,
             key: None,
             http3: false,
@@ -195,11 +210,13 @@ impl Default for Args {
             ohttp: false,
             proxy_http3: false,
             proxy_cacert: None,
+            proxy_rpk: None,
             proxy_client: None,
             proxy_key: None,
             first_hop: None,
             first_hop_header: vec![],
             first_hop_cacert: None,
+            first_hop_rpk: None,
             first_hop_client: None,
             first_hop_key: None,
             pat_issuer: None,
@@ -210,17 +227,7 @@ impl Default for Args {
 
 impl TlsConfig {
     pub fn is_empty(&self) -> bool {
-        self.cacert.is_none() && self.client.is_none() && self.key.is_none()
-    }
-}
-
-impl Default for TlsConfig {
-    fn default() -> Self {
-        Self {
-            cacert: None,
-            client: None,
-            key: None,
-        }
+        self.cacert.is_none() && self.rpk.is_none() && self.client.is_none() && self.key.is_none()
     }
 }
 
@@ -228,6 +235,7 @@ impl Args {
     pub fn proxy_tls_config(&self) -> TlsConfig {
         TlsConfig {
             cacert: self.proxy_cacert.clone(),
+            rpk: self.proxy_rpk.clone(),
             client: self.proxy_client.clone(),
             key: self.proxy_key.clone(),
         }
@@ -236,6 +244,7 @@ impl Args {
     pub fn first_hop_tls_config(&self) -> TlsConfig {
         TlsConfig {
             cacert: self.first_hop_cacert.clone(),
+            rpk: self.first_hop_rpk.clone(),
             client: self.first_hop_client.clone(),
             key: self.first_hop_key.clone(),
         }
@@ -244,6 +253,7 @@ impl Args {
     pub fn tls_config(&self) -> TlsConfig {
         TlsConfig {
             cacert: self.cacert.clone(),
+            rpk: self.rpk.clone(),
             client: self.client.clone(),
             key: self.key.clone(),
         }
@@ -540,5 +550,99 @@ mod tests {
                 result
             );
         }
+    }
+
+    #[test]
+    fn test_rpk_cli_flags_and_conflicts() {
+        let args = Args::try_parse_from(["pvcli", "--rpk", "server.pub", "https://example.com"])
+            .expect("direct --rpk should parse");
+        assert_eq!(args.tls_config().rpk.as_deref(), Some("server.pub"));
+        assert!(!args.tls_config().is_empty());
+
+        let args = Args::try_parse_from([
+            "pvcli",
+            "--ohttp",
+            "-x",
+            "https://proxy.example.com",
+            "--proxy-rpk",
+            "proxy.pub",
+            "--first-hop",
+            "https://relay.example.com",
+            "--first-hop-rpk",
+            "relay.pub",
+            "https://target.example.com",
+        ])
+        .expect("OHTTP --proxy-rpk and --first-hop-rpk should parse");
+        assert_eq!(args.proxy_tls_config().rpk.as_deref(), Some("proxy.pub"));
+        assert_eq!(
+            args.first_hop_tls_config().rpk.as_deref(),
+            Some("relay.pub")
+        );
+
+        let args = Args::try_parse_from([
+            "pvcli",
+            "-x",
+            "https://proxy.example.com",
+            "--proxy-rpk",
+            "proxy.pub",
+            "--rpk",
+            "target.pub",
+            "https://target.example.com",
+        ])
+        .expect("CONNECT --proxy-rpk with target --rpk should parse");
+        assert_eq!(args.proxy_tls_config().rpk.as_deref(), Some("proxy.pub"));
+        assert_eq!(args.tls_config().rpk.as_deref(), Some("target.pub"));
+
+        assert!(
+            Args::try_parse_from([
+                "pvcli",
+                "--rpk",
+                "server.pub",
+                "--cacert",
+                "ca.pem",
+                "https://example.com"
+            ])
+            .is_err()
+        );
+        assert!(
+            Args::try_parse_from([
+                "pvcli",
+                "--ohttp",
+                "-x",
+                "https://proxy.example.com",
+                "--rpk",
+                "server.pub",
+                "https://example.com"
+            ])
+            .is_err()
+        );
+        assert!(
+            Args::try_parse_from([
+                "pvcli",
+                "-x",
+                "https://proxy.example.com",
+                "--proxy-rpk",
+                "proxy.pub",
+                "--proxy-cacert",
+                "ca.pem",
+                "https://example.com"
+            ])
+            .is_err()
+        );
+        assert!(
+            Args::try_parse_from([
+                "pvcli",
+                "-x",
+                "https://proxy.example.com",
+                "--first-hop",
+                "https://relay.example.com",
+                "--first-hop-rpk",
+                "relay.pub",
+                "--first-hop-cacert",
+                "ca.pem",
+                "https://example.com"
+            ])
+            .is_err()
+        );
     }
 }

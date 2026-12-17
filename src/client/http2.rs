@@ -255,11 +255,16 @@ impl Http2Client {
         if peer.starts_with("https://") {
             log::debug!("Proceeding with HTTPS Scheme");
             let ssl_connector = Http2Client::ssl_config_from_tls_config(tls_config)?;
+            let mut connect_config = ssl_connector.configure()?;
+            if tls_config.rpk.is_some() {
+                // RFC 7250 Raw Public Keys have no X.509 subject/SANs; peer authentication
+                // is enforced by exact SPKI pinning in the custom verify callback.
+                connect_config.set_verify_hostname(false);
+            }
 
-            let connection =
-                tokio_boring::connect(ssl_connector.configure()?, host.as_ref(), tcp_stream)
-                    .await
-                    .map_err(|e| eyre!("TLS handshake failed: {e}"))?;
+            let connection = tokio_boring::connect(connect_config, host.as_ref(), tcp_stream)
+                .await
+                .map_err(|e| eyre!("TLS handshake failed: {e}"))?;
 
             let alpn = connection.ssl().selected_alpn_protocol();
             let (sender, alpn_str) = match alpn {
@@ -301,13 +306,9 @@ impl Http2Client {
         ssl_builder.set_alpn_protos(b"\x02h2\x08http/1.1")?; // TODO --http2 only flag to set ALPN to only h2
         log::debug!("Set ALPN protocols for HTTP/2 and HTTP/1.1");
 
-        build_ssl_context_builder(
-            &mut ssl_builder,
-            tls_config.cacert.as_ref(),
-            tls_config.client.as_ref(),
-            tls_config.key.as_ref(),
-        )
-        .wrap_err("Failed to build boringSSL context")?;
+        build_ssl_context_builder(&mut ssl_builder, tls_config)
+            .wrap_err("Failed to build boringSSL context")?;
+
         log::debug!("Built boringSSL context");
         Ok(ssl_builder.build())
     }

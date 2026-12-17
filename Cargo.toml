@@ -60,12 +60,13 @@ getrandom = { version = "0.4", features = ["wasm_js"] }
 # Chaussette dependencies
 futures-util = "0.3.31"
 h2 = "0.4.16"
-tokio-quiche = "0.23.0"
+tokio-quiche = { version = "0.23.0", features = ["rpk"] }
 tokio-util = { version = "0.7.13", features = ["io"] }
 
 # pvcli dependencies
-boring = { version = "5.7" }
-boring-sys = { version = "5.7" }
+boring = { version = "5.7", features = ["rpk"] }
+boring-sys = { version = "5.7", features = ["rpk"] }
+
 clap = { version = "4", features = ["derive"] }
 color-eyre = "0.6.5"
 foundations = { version = "5.12.0", default-features = false, features = ["settings", "client-telemetry", "testing", "telemetry-server"] }
