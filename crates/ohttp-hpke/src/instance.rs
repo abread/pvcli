@@ -5,8 +5,8 @@
 use crate::config::{AeadId, AeadImpl, KdfId, KdfImpl, KemId};
 use crate::keys::EncappedKey;
 use crate::response::{AeadKey, AeadNonce, AeadTag, ResponseNonce, ResponseSecret};
-use aead::generic_array::typenum::Unsigned;
-use aead::{AeadCore, AeadInPlace, KeyInit};
+use aead::array::typenum::Unsigned;
+use aead::{AeadCore, AeadInOut, KeyInit};
 use hkdf::SimpleHkdf;
 use hpke::aead::{self as hpke_aead, AesGcm128, AesGcm256, ChaCha20Poly1305};
 use hpke::kdf::{HkdfSha256, HkdfSha384, HkdfSha512};
@@ -207,9 +207,9 @@ impl AeadId {
             let aead_nonce = aead_nonce.lift::<Aead>();
 
             let aead_tag = <<Aead as AeadImpl>::Base as KeyInit>::new(aead_key)
-                .encrypt_in_place_detached(aead_nonce, aad, buf)?;
+                .encrypt_inout_detached(aead_nonce, aad, buf.into())?;
 
-            Ok(AeadTag(Vec::from(&*aead_tag)))
+            Ok(AeadTag(aead_tag.as_slice().to_vec()))
         }
 
         match self {
@@ -245,11 +245,13 @@ impl AeadId {
 
             let (ciphertext, tag) = buf.split_at_mut(ciphertext_len);
 
-            <<Aead as AeadImpl>::Base as KeyInit>::new(aead_key).decrypt_in_place_detached(
+            let tag: &aead::Tag<<Aead as AeadImpl>::Base> =
+                (&*tag).try_into().map_err(|_| aead::Error)?;
+            <<Aead as AeadImpl>::Base as KeyInit>::new(aead_key).decrypt_inout_detached(
                 aead_nonce,
                 aad,
-                ciphertext,
-                aead::Tag::<<Aead as AeadImpl>::Base>::from_slice(tag),
+                ciphertext.into(),
+                tag,
             )?;
 
             Ok(ciphertext)

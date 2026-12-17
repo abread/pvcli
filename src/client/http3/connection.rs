@@ -12,23 +12,19 @@ use http_body::Body;
 use http_body_util::BodyExt;
 use std::collections::HashMap;
 use std::io;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use tokio::select;
 use tokio::sync::{mpsc, oneshot};
 use tokio_quiche::datagram_socket::ShutdownConnectionExt as _;
 use tokio_quiche::http3::driver;
 use tokio_quiche::http3::driver::{ClientH3Event, H3Event, IncomingH3Headers, NewClientRequest};
-use tokio_quiche::http3::driver::{InboundFrameStream, OutboundFrameSender};
 use tokio_quiche::quic::{ConnectionShutdownBehaviour, QuicCommand};
 use tokio_quiche::quiche::h3::{self, NameValue as _};
 use tokio_quiche::quiche::{self};
 use tokio_quiche::{BoxError, ClientH3Connection, QuicResult};
 use tokio_util::sync::CancellationToken;
 
-pub(crate) type FlowMap = Arc<Mutex<HashMap<u64, (InboundFrameStream, OutboundFrameSender)>>>;
-
 pub(crate) struct H3ConnectionState {
-    pub flow_map: FlowMap,
     pub peer_settings: OnceLock<Vec<(u64, u64)>>,
 }
 
@@ -63,7 +59,6 @@ impl From<ClientH3Connection> for Connection {
 impl Connection {
     pub fn new_with_connection(mut quic_connection: ClientH3Connection) -> Self {
         let state = H3ConnectionState {
-            flow_map: FlowMap::default(),
             peer_settings: OnceLock::new(),
         };
 
@@ -161,17 +156,6 @@ impl Connection {
             // If the connection's been shut down, we're done
             H3Event::ConnectionShutdown(_) => QuicResult::Err(Box::new(quiche::Error::Done)),
 
-            // Received a new UDP flow.
-            H3Event::NewFlow {
-                flow_id,
-                recv,
-                send,
-            } => {
-                // Insert the new flow into the map.
-                state.flow_map.lock().unwrap().insert(flow_id, (recv, send));
-                Ok(())
-            }
-
             // Received connection settings
             H3Event::IncomingSettings { settings } => {
                 state.peer_settings.set(settings).map_err(|_| {
@@ -189,6 +173,7 @@ impl Connection {
                     recv,
                     read_fin,
                     h3_audit_stats: _,
+                    dgram_flow: _,
                 } = incoming_headers;
 
                 let Some(request_id) = self.stream_id_to_request_id.remove(&stream_id) else {
@@ -284,7 +269,7 @@ impl Connection {
                         log::error!(
                             "[HTTP/3 DRIVER] Unable to get writer for client body: {:?}",
                             e
-                        )
+                        );
                     }
                 }
             });

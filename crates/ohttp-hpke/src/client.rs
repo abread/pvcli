@@ -10,7 +10,7 @@ use crate::instance::{dispatch_triple, CallTriple};
 use crate::invalid_data;
 use crate::keys::{EncappedKey, PublicKey};
 use crate::response::{AeadContext, AeadTag, ResponseContext, ResponseNonce, ResponseSecret};
-use aead::generic_array::typenum::Unsigned;
+use aead::array::typenum::Unsigned;
 use aead::{AeadCore, KeySizeUser};
 use bytes::Bytes;
 use futures::Stream;
@@ -151,7 +151,7 @@ pub fn setup_request_encapsulation(
         <Aead as hpke::aead::Aead>::AeadImpl: Send + Sync,
     {
         fn seal_in_place(&mut self, buf: &mut [u8], aad: &[u8]) -> Result<AeadTag, HpkeError> {
-            let tag = self.0.seal_in_place_detached(buf, aad)?;
+            let tag = self.0.seal_inout_detached(buf.into(), aad)?;
 
             Ok(AeadTag(tag.to_bytes().to_vec()))
         }
@@ -171,11 +171,10 @@ pub fn setup_request_encapsulation(
             Aead: AeadImpl,
             <Aead as hpke::aead::Aead>::AeadImpl: Send + Sync,
         {
-            let (encapped_key, aead_ctx) = hpke::setup_sender::<Aead, Kdf, Kem, _>(
+            let (encapped_key, aead_ctx) = hpke::setup_sender::<Aead, Kdf, Kem>(
                 &OpModeS::Base,
                 &Kem::PublicKey::from_bytes(pk_recip)?,
                 request_info,
-                &mut rand::thread_rng(),
             )?;
 
             let encapped_key = EncappedKey(encapped_key.to_bytes().to_vec().into());

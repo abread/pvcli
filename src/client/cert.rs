@@ -28,7 +28,7 @@ impl ConnectionHook for X509ConnectionHook {
         &self,
         _settings: tokio_quiche::settings::TlsCertificatePaths,
     ) -> Option<SslContextBuilder> {
-        let mut builder = SslContextBuilder::new(SslMethod::tls_client()).ok()?;
+        let mut builder = SslContextBuilder::new(SslMethod::tls()).ok()?;
         build_ssl_context_builder(
             &mut builder,
             self.cacert.as_ref(),

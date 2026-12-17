@@ -37,11 +37,10 @@ web-sys = "0.3.83"
 # Hyper ecosystem
 hyper = { version = "1.8.1", features = ["client", "http2"] }
 hyper-util = { version = "0.1", features = ["client", "client-legacy", "tokio", "http2"] }
-hyper-rustls = { version = "0.27", features = ["http2"] }
 
 # Privacy Pass token minting (PAT issuer)
-privacypass = "0.2.0-pre.2"
-blind-rsa-signatures = "0.17"
+privacypass = "0.2.0-pre.4"
+blind-rsa-signatures = "0.18"
 base64 = "0.22"
 spki = "0.7"
 tls_codec = "0.5"
@@ -49,38 +48,33 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 # Crypto dependencies
-aead = "0.5.2"
-generic-array = "=0.14.7"
-aes-gcm = "0.10.3"
-chacha20poly1305 = "0.10.1"
-hkdf = "0.12.4"
-hpke = { version = "0.11", default-features = false, features = ["x25519", "p256", "p384"] }
-sha2 = "0.10.8"
-rand = "0.8.5"
-getrandom = { version = "0.2", features = ["js"] }
+aead = "0.6.1"
+aes-gcm = "0.11.0"
+chacha20poly1305 = "0.11.0"
+hkdf = "0.13.0"
+hpke = { version = "0.15.3", default-features = false, features = ["alloc", "getrandom", "x25519", "nistp", "aes", "chacha"] }
+sha2 = "0.11"
+getrandom = { version = "0.4", features = ["wasm_js"] }
+
 
 # Chaussette dependencies
 futures-util = "0.3.31"
-h2 = "0.4.7"
-tokio-quiche = "0.19.1"
+h2 = "0.4.16"
+tokio-quiche = "0.23.0"
 tokio-util = { version = "0.7.13", features = ["io"] }
 
 # pvcli dependencies
-boring = { version = "4.19.*" }
-boring-sys = { version = "4.19.*" }
+boring = { version = "5.7" }
+boring-sys = { version = "5.7" }
 clap = { version = "4", features = ["derive"] }
 color-eyre = "0.6.5"
-foundations = { git = "https://github.com/cloudflare/foundations.git", rev = "ff3d380", default-features = false, features = ["settings", "client-telemetry", "testing", "telemetry-server"] }
+foundations = { version = "5.12.0", default-features = false, features = ["settings", "client-telemetry", "testing", "telemetry-server"] }
 hex = "0.4.3"
-hyper-boring = { version = "4.3", features = ["hyper1"] }
 tokio = { version = "1", features = ["full", "macros", "net", "rt"] }
-rustls = "0.23"
 rustls-native-certs = "0.8.3"
-rustls-pemfile = "2.2.0"
 thiserror = "1"
-tokio-boring = "4.3"
+tokio-boring = "5.7"
 url = "2"
-webpki-roots = "1.0.6"
 
 # Dev dependencies
 httpmock = "0.8.3"
@@ -121,18 +115,14 @@ tokio = { workspace = true }
 hex = { workspace = true }
 hpke = { workspace = true }
 hyper = { workspace = true }
-hyper-boring = { workspace = true }
 hyper-util = { workspace = true }
-hyper-rustls = { workspace = true }
 http = { workspace = true }
 http-body-util = { workspace = true }
-rustls = { workspace = true }
 rustls-native-certs = { workspace = true }
-rustls-pemfile = { workspace = true }
 thiserror = { workspace = true }
 tokio-boring = { workspace = true }
 url = { workspace = true }
-webpki-roots = { workspace = true }
+
 
 stream-buf = { workspace = true }
 stream-octets = { workspace = true }

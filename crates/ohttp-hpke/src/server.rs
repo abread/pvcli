@@ -10,7 +10,7 @@ use crate::instance::{dispatch_triple, CallTriple};
 use crate::invalid_data;
 use crate::keys::{EncappedKey, KeyPair, PrivateKeyBytes};
 use crate::response::{AeadContext, ResponseContext, ResponseNonce, ResponseSecret};
-use aead::generic_array::typenum::Unsigned;
+use aead::array::typenum::Unsigned;
 use aead::{AeadCore, KeySizeUser};
 use bytes::Bytes;
 use futures::Stream;
@@ -18,7 +18,6 @@ use hpke::aead::AeadCtxR;
 use hpke::kem::Kem as KemTrait;
 use hpke::{setup_receiver, Deserializable, HpkeError, OpModeR, Serializable};
 use octets::OctetsMut;
-use rand::RngCore;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::{cmp, fmt, io};
@@ -208,7 +207,7 @@ where
             // because the bytes we pass to it are exactly the right length.
             let tag = hpke::aead::AeadTag::from_bytes(tag)?;
 
-            self.0.open_in_place_detached(ciphertext, aad, &tag)?;
+            self.0.open_inout_detached(ciphertext.into(), aad, &tag)?;
 
             Ok(ciphertext)
         }
@@ -434,7 +433,7 @@ impl ResponseSendingContext {
             let mut buf = vec![0; self.inner.response_secret.0.len()];
 
             // NOTE(nox): Should the RNG be configurable?
-            rand::rngs::OsRng.fill_bytes(&mut buf);
+            getrandom::fill(&mut buf).expect("OS RNG failed");
 
             buf.into()
         });

@@ -3,9 +3,9 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 use crate::invalid_data;
-use aead::generic_array::typenum::Unsigned;
-use aead::{AeadCore, AeadInPlace, KeyInit, KeySizeUser};
-use hkdf::hmac::digest::crypto_common::BlockSizeUser;
+use aead::array::typenum::Unsigned;
+use aead::{AeadCore, AeadInOut, KeyInit, KeySizeUser};
+use hkdf::hmac::digest::block_api::BlockSizeUser;
 use hkdf::hmac::digest::Digest;
 use hpke::aead::{Aead as AeadTrait, AesGcm128, AesGcm256, ChaCha20Poly1305};
 use hpke::kdf::{HkdfSha256, HkdfSha384, HkdfSha512, Kdf as KdfTrait};
@@ -96,7 +96,7 @@ kdf! {
 }
 
 pub(crate) trait AeadImpl: AeadTrait + Send + Sync + 'static {
-    type Base: AeadInPlace + KeyInit;
+    type Base: AeadInOut + KeyInit;
 }
 
 macro_rules! aead {

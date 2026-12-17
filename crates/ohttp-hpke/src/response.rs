@@ -6,7 +6,7 @@ use crate::config::{AeadId, AeadImpl, KdfId};
 use crate::decapsulated::OpenInPlace;
 use crate::encapsulated::SealInPlace;
 use crate::keys::EncappedKey;
-use aead::generic_array::GenericArray;
+use aead::array::Array;
 use aead::{AeadCore, KeySizeUser};
 use bytes::Bytes;
 use hpke::HpkeError;
@@ -86,11 +86,14 @@ impl fmt::Debug for AeadKey {
 impl AeadKey {
     pub(crate) fn lift<Aead>(
         &self,
-    ) -> &GenericArray<u8, <<Aead as AeadImpl>::Base as KeySizeUser>::KeySize>
+    ) -> &Array<u8, <<Aead as AeadImpl>::Base as KeySizeUser>::KeySize>
     where
         Aead: AeadImpl,
     {
-        GenericArray::from_slice(&self.0)
+        self.0
+            .as_slice()
+            .try_into()
+            .expect("AEAD key length matches algorithm key size")
     }
 }
 
@@ -111,13 +114,14 @@ where
         AeadNonce(self.0.as_ref())
     }
 
-    pub(crate) fn lift<Aead>(
-        &self,
-    ) -> &GenericArray<u8, <<Aead as AeadImpl>::Base as AeadCore>::NonceSize>
+    pub(crate) fn lift<Aead>(&self) -> &Array<u8, <<Aead as AeadImpl>::Base as AeadCore>::NonceSize>
     where
         Aead: AeadImpl,
     {
-        GenericArray::from_slice(self.0.as_ref())
+        self.0
+            .as_ref()
+            .try_into()
+            .expect("AEAD nonce length matches algorithm nonce size")
     }
 }
 
